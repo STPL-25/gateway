@@ -302,7 +302,7 @@ server.listen(PORT, () => {
   console.log(`[${SERVICE_NAME}]   ${NOTIFY_PATHS.join(", ")} → ${NOTIFY_SERVICE_URL}`);
   console.log(`[${SERVICE_NAME}]   ${PAYMENT_PATHS.join(", ")} + /payment/socket.io → ${PAYMENT_SERVICE_URL}`);
   console.log(`[${SERVICE_NAME}]   everything else (+ websockets) → ${BACKEND_URL}`);
-  console.log(`[${SERVICE_NAME}]   health → http://localhost:${PORT}/gateway/health`);
+  // console.log(`[${SERVICE_NAME}]   health → http://localhost:${PORT}/gateway/health`);
 });
 
 async function shutdown(signal) {
