@@ -117,7 +117,9 @@ app.use(cookieParser(SESSION_SECRET));
 // /api/public_kyc is the anonymous self-service KYC intake (/supplier_kyc) —
 // no session/Web-Crypto key exists for a first-time visitor, same reasoning
 // as /api/nonstaff.
-const CRYPTO_EXEMPT_PATHS = ["/api/secure", "/api/supplier", "/api/nonstaff", "/api/nonstaff_approval", "/api/public_kyc", CASHFREE_RELAY_PATH, "/api-docs", "/gateway/health", "/paymenthealth", "/health"];
+// /api/notifications/supplier is the supplier portal's bell (notification-service, supplier Bearer JWT):
+// same plain-JSON reasoning as /api/supplier. The staff bell at /api/notifications stays encrypted.
+const CRYPTO_EXEMPT_PATHS = ["/api/secure", "/api/supplier", "/api/notifications/supplier", "/api/nonstaff", "/api/nonstaff_approval", "/api/public_kyc", CASHFREE_RELAY_PATH, "/api-docs", "/gateway/health", "/paymenthealth", "/health"];
 const isCryptoExempt = (path) =>
   isSocketIoPath(path) || isPaymentSocketPath(path) || CRYPTO_EXEMPT_PATHS.some((p) => path === p || path.startsWith(p + "/"));
 
