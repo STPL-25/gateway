@@ -16,6 +16,15 @@ Stateless service APIs accept Bearer JWTs. When a request instead carries a sign
 
 JSON requests can carry the existing AES-GCM `{ d, iv }` envelope. The gateway decrypts and reserializes those bodies for services, then encrypts their JSON responses for the browser. Both Socket.IO transports bypass body parsing and encryption so Engine.IO handshakes and long polling remain valid. Multipart bodies stream through. Socket upgrade dispatch chooses the matching service by transport path.
 
+## CORS
+
+The staff web app sends every request with credentials (session cookie). When it is served from a different origin than the gateway (e.g. Vite dev server on `:5173` calling `:8000`), the browser rejects a preflight answered with `Access-Control-Allow-Origin: *`. So the gateway answers CORS in two tiers:
+
+- Origins in `CORS_CREDENTIALS_ORIGINS` (comma-separated, exact `scheme://host:port`; `http://localhost:5173` and `http://127.0.0.1:5173` are built in) get their origin echoed back with `Access-Control-Allow-Credentials: true`.
+- Every other origin (Flutter web, mobile/desktop apps using Bearer tokens) gets `*` without credentials.
+
+If login fails with a CORS error from a new staff-web origin, add that origin to `CORS_CREDENTIALS_ORIGINS` and restart the gateway. `CORS_ALLOW_ALL=false` disables the gateway's CORS handling entirely (requests pass to the downstream services' own CORS).
+
 ## Run
 
 ```powershell

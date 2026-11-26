@@ -45,6 +45,22 @@ const isSocketIoPath = (path = "") => {
   return pathname === "/socket.io" || pathname.startsWith("/socket.io/");
 };
 
+// Supplier-portal endpoints (grn-service /api/supplier/*, notification-service /api/notifications/supplier/*) are
+// authenticated ONLY by the supplier's own Bearer JWT. The cookie->bearer bridge below must never run for them: if the
+// supplier's Authorization header is lost on the way in (a CDN that does not forward it on GET, for one), a staff
+// session cookie in the same browser would be turned into a STAFF jwt, which grn-service rejects as
+// "Invalid session." - and the portal then logs the supplier out. Without the bridge the request simply fails as
+// "Access denied. Please log in.", which says what is wrong.
+// Exception: /api/supplier/invite is the staff "send portal invite" button (verifyStaffJWT) and needs the staff session.
+const SUPPLIER_PORTAL_PATHS = ["/api/supplier", "/api/notifications/supplier"];
+const STAFF_SUPPLIER_PATHS = ["/api/supplier/invite"];
+const isSupplierPortalPath = (path = "") => {
+  const pathname = pathnameOf(path).replace(/\/+$/, "");
+  if (STAFF_SUPPLIER_PATHS.includes(pathname)) return false;
+  const lower = pathname.toLowerCase();
+  return SUPPLIER_PORTAL_PATHS.some((p) => lower === p || lower.startsWith(p + "/"));
+};
+
 // ----------------------------
 // REDIS — read-only access to the backend's session store (sess:* keys)
 // Redis integration commented out — will be reintegrated later.
@@ -76,6 +92,64 @@ const app = express();
 const server = createServer(app);
 app.disable("x-powered-by");
 app.set("trust proxy", 1);
+
+// ----------------------------
+// CORS — the gateway is the single public entry point, so it is the one place
+// that answers CORS for clients served from another origin (Flutter web on a
+// random localhost port, the supplier mobile/desktop apps, ...).
+//
+// Two tiers:
+//  1. Trusted staff-web origins (CORS_CREDENTIAL_ORIGINS below) get the origin
+//     echoed back WITH Access-Control-Allow-Credentials. The staff web app sends
+//     every request with credentials (session cookie), and a browser rejects a
+//     credentialed request whose preflight answers "*". It is cross-origin
+//     whenever it is not served through this gateway (e.g. the Vite dev server
+//     on :5173 calling the gateway on :8000).
+//  2. Every other origin and port is allowed, but NEVER with credentials: those
+//     clients (Flutter web, mobile/desktop apps) log in with a Bearer token, and
+//     in production the staff session cookie is SameSite=None, so an "allow
+//     every origin + credentials" policy would let any website ride a signed-in
+//     staff session.
+//
+// Preflights (OPTIONS) are answered here so the downstream services' own CORS
+// (grn-service / payment-service only allow CLIENT_URL) never gets to reject
+// them. Socket.IO paths are skipped — they use credentialed CORS handled by the
+// backend / payment-service. Set CORS_ALLOW_ALL=false to switch this off.
+// ----------------------------
+const CORS_ALLOW_ALL = (process.env.CORS_ALLOW_ALL || "true").toLowerCase() !== "false";
+const CORS_METHODS = "GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS";
+const CORS_EXPOSED_HEADERS = "Content-Disposition,Idempotent-Replayed";
+// Local Vite dev server by default; add deployed staff-web origins (comma
+// separated, exact scheme://host:port) in CORS_CREDENTIALS_ORIGINS.
+const CORS_CREDENTIAL_ORIGINS = new Set(
+  ["http://localhost:5173", "http://127.0.0.1:5173", ...(process.env.CORS_CREDENTIALS_ORIGINS || "").split(",")]
+    .map((o) => o.trim().replace(/\/+$/, ""))
+    .filter(Boolean),
+);
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (!CORS_ALLOW_ALL || !origin) return next();
+  if (isSocketIoPath(req.path) || isPaymentSocketPath(req.path)) return next();
+
+  if (CORS_CREDENTIAL_ORIGINS.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+    res.vary("Origin");
+  } else {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+  }
+  res.setHeader("Access-Control-Expose-Headers", CORS_EXPOSED_HEADERS);
+
+  const isPreflight = req.method === "OPTIONS" && req.headers["access-control-request-method"];
+  if (!isPreflight) return next();
+
+  res.setHeader("Access-Control-Allow-Methods", CORS_METHODS);
+  // "*" does not cover Authorization, so echo back whatever the browser asked for.
+  res.setHeader("Access-Control-Allow-Headers", req.headers["access-control-request-headers"] || "Authorization,Content-Type");
+  res.setHeader("Access-Control-Max-Age", "7200");
+  res.vary("Access-Control-Request-Headers");
+  res.status(204).end();
+});
 
 // ----------------------------
 // SOCKET.IO PROXY — mounted first, ahead of the body parser and the
@@ -195,7 +269,7 @@ async function sessionToBearer(req, _res, next) {
   next();
 }
 
-app.use((req, res, next) => (isStatelessServicePath(req.path) ? sessionToBearer(req, res, next) : next()));
+app.use((req, res, next) => (isStatelessServicePath(req.path) && !isSupplierPortalPath(req.path) ? sessionToBearer(req, res, next) : next()));
 
 // ----------------------------
 // PAYLOAD CRYPTO ↔ PROXY WIRING
