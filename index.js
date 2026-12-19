@@ -7,6 +7,7 @@ import cookieParser from "cookie-parser";
 import { configDotenv } from "dotenv";
 import { cashfreeRelay, CASHFREE_RELAY_PATH } from "./Middleware/cashfreeRelay.js";
 import { decryptRequestBody, encryptJson } from "./Middleware/payloadCrypto.js";
+import { limitNumericFields } from "./Middleware/numberLimits.js";
 import { PAYMENT_PATHS, isPaymentPath, isPaymentSocketPath, createPaymentSocketProxy } from "./Middleware/paymentProxy.js";
 configDotenv({ path: `.env.${process.env.NODE_ENV || "development"}` });
 
@@ -26,7 +27,7 @@ if (!SESSION_SECRET) {
 }
 
 // Paths owned by grn-service; everything else goes to the backend monolith
-const GRN_PATHS = ["/api/grn", "/api/gate_entry", "/api/inventory", "/api/stock_request", "/api/supplier", "/api/service_entry", "/api/invoice", "/api/asset_management", "/api/gstr2b", "/api/payment_net", '/grnhealth'];
+const GRN_PATHS = ["/api/grn", "/api/gate_entry", "/api/inventory", "/api/stock_request", "/api/supplier", "/api/service_entry", "/api/invoice", "/api/asset_management", "/api/gstr2b", "/api/payment_net", "/api/bill_dispatch", '/grnhealth'];
 const isGrnPath = (path) => GRN_PATHS.some((p) => path === p || path.startsWith(p + "/"));
 
 // Paths owned by notification-service — only the browser-facing bell
@@ -200,6 +201,10 @@ const isCryptoExempt = (path) =>
 app.post(CASHFREE_RELAY_PATH, cashfreeRelay);
 
 app.use((req, res, next) => (isCryptoExempt(req.path) ? next() : decryptRequestBody(req, res, next)));
+
+// Refuses an absurdly large qty / rate / amount / % in any JSON body (see Middleware/numberLimits.js) — after the
+// decrypt above so it reads plain JSON, and for the crypto-exempt supplier portal too.
+app.use(limitNumericFields);
 
 // ----------------------------
 // GATEWAY HEALTH — aggregates downstream services
